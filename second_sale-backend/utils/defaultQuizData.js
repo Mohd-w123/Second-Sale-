@@ -1,11 +1,11 @@
 // Default Quiz Configurations based on live Cashify ground truth
 // seedVersion: increment when deduction values change to auto-reset stale DB configs
-export const QUIZ_SEED_VERSION = 6;
+export const QUIZ_SEED_VERSION = 7;
 
 export const DEFAULT_QUIZZES = {
   mobile: {
     category: 'mobile',
-    seedVersion: 6,
+    seedVersion: 7,
     steps: [
       {
         id: 'device_details',
@@ -250,11 +250,32 @@ export const DEFAULT_QUIZZES = {
           },
         ],
       },
+      {
+        id: 'mobile_age',
+        label: 'Warranty Period (Mobile Age)',
+        subtitle: 'Asked conditionally when user selects Yes for Manufacturer Warranty',
+        questions: [
+          {
+            id: 'warranty_period',
+            title: 'What is your mobile age / warranty period?',
+            subtitle: 'Select the age bracket (deduction % applies when device is under manufacturer warranty)',
+            type: 'single_choice',
+            required: true,
+            enabled: true,
+            options: [
+              { id: 'below_3_months', label: 'Below 3 months', description: 'Valid bill mandatory', deductionType: 'percentage', deductionValue: 0, isNegative: true },
+              { id: '3_to_6_months', label: '3 months - 6 months', description: 'Valid bill mandatory', deductionType: 'percentage', deductionValue: 4, isNegative: true },
+              { id: '6_to_11_months', label: '6 months - 11 months', description: 'Valid bill mandatory', deductionType: 'percentage', deductionValue: 8, isNegative: true },
+              { id: 'above_11_months', label: 'Above 11 months', description: 'Treated as Out of Warranty', deductionType: 'percentage', deductionValue: 20, isNegative: true },
+            ],
+          },
+        ],
+      },
     ],
   },
   tablet: {
     category: 'tablet',
-    seedVersion: 2,
+    seedVersion: 3,
     steps: [
       {
         id: 'device_details',
@@ -355,6 +376,39 @@ export const DEFAULT_QUIZZES = {
               { id: 'charger', label: 'Original Charger & Cable', description: 'Original fast charger and cable', icon: 'ChargerPlugIcon', deductionType: 'percentage', deductionValue: 3, isNegative: false },
               { id: 'box', label: 'Original Box', description: 'Retail box with matching serial', icon: 'BoxPackagingIcon', deductionType: 'percentage', deductionValue: 5, isNegative: false },
               { id: 'pencil', label: 'Apple Pencil / Stylus', description: 'Working original stylus pen', icon: 'BoxPackagingIcon', deductionType: 'percentage', deductionValue: 8, isNegative: false },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'warranty_and_age',
+        label: 'Age & Warranty',
+        subtitle: 'Warranty eligibility & age bracket deductions',
+        questions: [
+          {
+            id: 'manufacturer_warranty',
+            title: 'Is your tablet under manufacturer warranty?',
+            subtitle: 'Toggle OFF to hide Warranty & Age questions for tablets',
+            type: 'yes_no',
+            required: true,
+            enabled: true,
+            options: [
+              { id: 'yes', label: 'Yes', deductionType: 'percentage', deductionValue: 0, isNegative: false },
+              { id: 'no', label: 'No', deductionType: 'percentage', deductionValue: 20, isNegative: true },
+            ],
+          },
+          {
+            id: 'warranty_period',
+            title: 'How old is your tablet? (Warranty Period)',
+            subtitle: 'Deduction % for each warranty period bracket',
+            type: 'single_choice',
+            required: true,
+            enabled: true,
+            options: [
+              { id: 'below_3_months', label: '0 - 3 Months', description: 'Under brand warranty', deductionType: 'percentage', deductionValue: 0, isNegative: true },
+              { id: '3_to_6_months', label: '3 - 6 Months', description: 'Under brand warranty', deductionType: 'percentage', deductionValue: 4, isNegative: true },
+              { id: '6_to_11_months', label: '6 - 11 Months', description: 'Under brand warranty', deductionType: 'percentage', deductionValue: 8, isNegative: true },
+              { id: 'above_11_months', label: 'Above 11 Months', description: 'Out of warranty', deductionType: 'percentage', deductionValue: 20, isNegative: true },
             ],
           },
         ],

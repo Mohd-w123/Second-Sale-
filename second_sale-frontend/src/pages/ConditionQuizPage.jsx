@@ -441,17 +441,62 @@ export default function ConditionQuizPage() {
   }, [slug]);
 
   // Derived: calculate price & breakdown in render (uses model custom quiz if active, otherwise category master)
-  const isWarrantyEligible = device ? isDeviceWarrantyEligible(device) : false;
+  const effectiveQuizConfig = (device?.hasCustomQuiz && device?.customQuiz?.steps?.length > 0)
+    ? device.customQuiz
+    : quizConfig;
+  const isWarrantyEligible = device ? isDeviceWarrantyEligible(device, effectiveQuizConfig) : false;
+
+  // Extract dynamic Warranty, GST Bill & Warranty Period configurations from effectiveQuizConfig
+  const allQuizQuestions = useMemo(() => {
+    return (effectiveQuizConfig?.steps || []).flatMap(s => s.questions || []);
+  }, [effectiveQuizConfig]);
+
+  const warrantyQuestionConfig = useMemo(
+    () => allQuizQuestions.find(q => q.id === 'manufacturer_warranty') || null,
+    [allQuizQuestions]
+  );
+  const gstQuestionConfig = useMemo(
+    () => allQuizQuestions.find(q => q.id === 'gst_bill') || null,
+    [allQuizQuestions]
+  );
+  const warrantyPeriodStep = useMemo(
+    () => (effectiveQuizConfig?.steps || []).find(s => s.id === 'mobile_age') || null,
+    [effectiveQuizConfig]
+  );
+  const warrantyPeriodConfig = useMemo(
+    () => allQuizQuestions.find(q => q.id === 'warranty_period') || warrantyPeriodStep?.questions?.[0] || null,
+    [allQuizQuestions, warrantyPeriodStep]
+  );
+  const warrantyPeriodOptions = useMemo(() => {
+    if (warrantyPeriodConfig?.options?.length > 0) {
+      return warrantyPeriodConfig.options.map(opt => ({
+        id: opt.id,
+        label: opt.label,
+        sub: opt.description || '',
+      }));
+    }
+    return MOBILE_AGE_OPTIONS;
+  }, [warrantyPeriodConfig]);
+
   const isFoldOrFlip = isFoldOrFlipDevice(device?.brand, device?.modelName);
   const hasScreenOrPanelDamage =
     screenBodyDefects.includes('defect_screen_broken_scratch') ||
     screenBodyDefects.includes('defect_panel_missing_broken');
   const selectedVariant = device?.variants?.find(v => v.storage === storage) || device?.variants?.[0];
-  const effectiveQuizConfig = (device?.hasCustomQuiz && device?.customQuiz?.steps?.length > 0)
-    ? device.customQuiz
-    : quizConfig;
 
-  // Dynamic Steps: Mobile Age is the dedicated final step if under manufacturer warranty
+  const showGstQuestion = isWarrantyEligible && (gstQuestionConfig ? gstQuestionConfig.enabled !== false : true);
+  const showWarrantyPeriodStep = isWarrantyEligible && underWarranty === true && !hasScreenOrPanelDamage && (warrantyPeriodConfig ? warrantyPeriodConfig.enabled !== false : true);
+
+  // Sync defaults if warranty is disabled either via device config or quiz config
+  useEffect(() => {
+    if (device && !isWarrantyEligible) {
+      setUnderWarranty(false);
+      setMobileAge('above_11_months');
+      setHasGSTBill(false);
+    }
+  }, [device, isWarrantyEligible]);
+
+  // Dynamic Steps: Mobile Age (Warranty Period) is the dedicated final step if under manufacturer warranty
   // If first option (defect_screen_broken_scratch) or fourth option (defect_panel_missing_broken) is selected,
   // physical damage voids warranty, the device is out of warranty, and the age question is NOT shown.
   const STEPS = useMemo(() => {
@@ -461,11 +506,11 @@ export default function ConditionQuizPage() {
       { id: 'functional_issues', label: 'Functional Problems' },
       { id: 'accessories', label: 'Accessories' },
     ];
-    if (isWarrantyEligible && underWarranty === true && !hasScreenOrPanelDamage) {
-      steps.push({ id: 'mobile_age', label: 'Mobile Age' });
+    if (showWarrantyPeriodStep) {
+      steps.push({ id: 'mobile_age', label: warrantyPeriodStep?.label || 'Mobile Age' });
     }
     return steps;
-  }, [isWarrantyEligible, underWarranty, hasScreenOrPanelDamage]);
+  }, [showWarrantyPeriodStep, warrantyPeriodStep]);
 
   // Keep currentStepIndex in bounds if STEPS length changes
   useEffect(() => {
@@ -476,10 +521,11 @@ export default function ConditionQuizPage() {
 
   const computedDeviceAge = (isWarrantyEligible && !hasScreenOrPanelDamage)
     ? (underWarranty
-      ? (mobileAge === '3_to_6_months' ? '3 months - 6 months'
-        : mobileAge === '6_to_11_months' ? '6 months - 11 months'
-          : mobileAge === 'above_11_months' ? 'Above 11 months'
-            : 'Below 3 months')
+      ? (warrantyPeriodOptions.find(o => o.id === mobileAge)?.label
+        || (mobileAge === '3_to_6_months' ? '3 months - 6 months'
+          : mobileAge === '6_to_11_months' ? '6 months - 11 months'
+            : mobileAge === 'above_11_months' ? 'Above 11 months'
+              : 'Below 3 months'))
       : 'Above 11 months')
     : 'Above 11 months';
 
@@ -522,7 +568,7 @@ export default function ConditionQuizPage() {
     isTouchScreenWorking: isTouchScreenWorking ?? true,
     isScreenOriginal: isScreenOriginal ?? true,
     underWarranty: (isWarrantyEligible && !hasScreenOrPanelDamage) ? (underWarranty ?? true) : false,
-    hasGSTBill: (isWarrantyEligible && !hasScreenOrPanelDamage) ? (hasGSTBill ?? true) : false,
+    hasGSTBill: (isWarrantyEligible && !hasScreenOrPanelDamage) ? (showGstQuestion ? (hasGSTBill ?? true) : true) : false,
     eSIMSupport: eSIMSupport,  // null | 'single_esim' | 'dual_esim' | 'esim_only_global'
     screenCondition: 'none',
     bodyCondition: 'good',
@@ -643,7 +689,7 @@ export default function ConditionQuizPage() {
     ableToMakeCalls !== null &&
     isTouchScreenWorking !== null &&
     isScreenOriginal !== null &&
-    (!isWarrantyEligible || (underWarranty !== null && hasGSTBill !== null)) &&
+    (!isWarrantyEligible || (underWarranty !== null && (!showGstQuestion || hasGSTBill !== null))) &&
     (!isEsimDevice || eSIMSupport !== null);
 
   // Validation for Step 2 Sub-defects
@@ -1165,9 +1211,11 @@ export default function ConditionQuizPage() {
                     {isWarrantyEligible && (
                       <div className="space-y-3">
                         <div>
-                          <h3 className="text-base font-bold text-gray-900">Is your device under manufacturer warranty?</h3>
+                          <h3 className="text-base font-bold text-gray-900">
+                            {warrantyQuestionConfig?.title || 'Is your device under manufacturer warranty?'}
+                          </h3>
                           <p className="text-xs text-gray-400">
-                            You can get a better price for your device if it's under manufacturer warranty with a GST valid bill.
+                            {warrantyQuestionConfig?.subtitle || "You can get a better price for your device if it's under manufacturer warranty with a GST valid bill."}
                           </p>
                         </div>
                         <div className="grid grid-cols-2 gap-4">
@@ -1175,8 +1223,9 @@ export default function ConditionQuizPage() {
                             type="button"
                             onClick={() => {
                               setUnderWarranty(true);
+                              const firstInWarranty = warrantyPeriodOptions.find(o => o.id !== 'above_11_months')?.id || warrantyPeriodOptions[0]?.id || 'below_3_months';
                               if (!mobileAge || mobileAge === 'above_11_months') {
-                                setMobileAge('below_3_months');
+                                setMobileAge(firstInWarranty);
                               }
                             }}
                             className={`py-3.5 px-6 rounded-xl border-2 font-bold text-sm transition-all cursor-pointer ${underWarranty === true
@@ -1184,7 +1233,7 @@ export default function ConditionQuizPage() {
                               : 'border-gray-100 bg-white text-gray-600 hover:border-gray-200'
                               }`}
                           >
-                            Yes
+                            {warrantyQuestionConfig?.options?.find(o => o.id === 'yes')?.label || 'Yes'}
                           </button>
                           <button
                             type="button"
@@ -1197,18 +1246,22 @@ export default function ConditionQuizPage() {
                               : 'border-gray-100 bg-white text-gray-600 hover:border-gray-200'
                               }`}
                           >
-                            No
+                            {warrantyQuestionConfig?.options?.find(o => o.id === 'no')?.label || 'No'}
                           </button>
                         </div>
                       </div>
                     )}
 
                     {/* Q5: GST Bill */}
-                    {isWarrantyEligible && (
+                    {showGstQuestion && (
                       <div className="space-y-3">
                         <div>
-                          <h3 className="text-base font-bold text-gray-900">Do you have GST valid bill with the same IMEI?</h3>
-                          <p className="text-xs text-gray-400">Make sure your bill has device IMEI mentioned on it.</p>
+                          <h3 className="text-base font-bold text-gray-900">
+                            {gstQuestionConfig?.title || 'Do you have GST valid bill with the same IMEI?'}
+                          </h3>
+                          <p className="text-xs text-gray-400">
+                            {gstQuestionConfig?.subtitle || 'Make sure your bill has device IMEI mentioned on it.'}
+                          </p>
                         </div>
                         <div className="grid grid-cols-2 gap-4">
                           <button
@@ -1581,22 +1634,22 @@ export default function ConditionQuizPage() {
                   </div>
                 )}
 
-                {/* ─── CASHIFY DEDICATED LAST STEP: What is your mobile age? (Screenshot 1) ─── */}
+                {/* ─── CASHIFY DEDICATED LAST STEP: What is your mobile age? / Warranty Period ─── */}
                 {STEPS[currentStepIndex]?.id === 'mobile_age' && (
                   <div className="space-y-8 py-2">
                     <div className="text-center space-y-1">
                       <h2 className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">
-                        What is your mobile age?
+                        {warrantyPeriodConfig?.title || 'What is your mobile age?'}
                       </h2>
                       <p className="text-xs sm:text-sm text-gray-500 font-medium">
-                        (Because you chose your device is under brand's warranty)
+                        {warrantyPeriodConfig?.subtitle || "(Because you chose your device is under brand's warranty)"}
                       </p>
                     </div>
 
                     <div className="space-y-4 max-w-3xl mx-auto pt-4">
-                      {/* Top row: 3 cards */}
+                      {/* Top row: first 3 cards */}
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        {MOBILE_AGE_OPTIONS.slice(0, 3).map(opt => {
+                        {warrantyPeriodOptions.slice(0, 3).map(opt => {
                           const isSelected = mobileAge === opt.id;
                           return (
                             <button
@@ -1629,35 +1682,42 @@ export default function ConditionQuizPage() {
                         })}
                       </div>
 
-                      {/* Bottom row: Above 11 months card */}
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        {MOBILE_AGE_OPTIONS.slice(3).map(opt => {
-                          const isSelected = mobileAge === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => {
-                                setMobileAge(opt.id);
-                              }}
-                              className={`p-5 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center gap-3.5 ${isSelected
-                                ? 'border-[#087F8C] bg-[#E8F6F7]/50 shadow-sm'
-                                : 'border-gray-100 bg-white hover:border-gray-200'
-                                }`}
-                            >
-                              <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-all ${isSelected ? 'border-[#087F8C]' : 'border-gray-300'
-                                }`}>
-                                {isSelected && <div className="w-2.5 h-2.5 rounded-full bg-[#087F8C]" />}
-                              </div>
-                              <div className="flex-1">
-                                <span className={`block font-bold text-sm ${isSelected ? 'text-[#087F8C]' : 'text-gray-900'}`}>
-                                  {opt.label}
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
+                      {/* Remaining rows: Above 11 months & any custom warranty period options */}
+                      {warrantyPeriodOptions.length > 3 && (
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          {warrantyPeriodOptions.slice(3).map(opt => {
+                            const isSelected = mobileAge === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  setMobileAge(opt.id);
+                                }}
+                                className={`p-5 rounded-2xl border-2 text-left transition-all cursor-pointer flex items-center gap-3.5 ${isSelected
+                                  ? 'border-[#087F8C] bg-[#E8F6F7]/50 shadow-sm'
+                                  : 'border-gray-100 bg-white hover:border-gray-200'
+                                  }`}
+                              >
+                                <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-all ${isSelected ? 'border-[#087F8C]' : 'border-gray-300'
+                                  }`}>
+                                  {isSelected && <div className="w-2.5 h-2.5 rounded-full bg-[#087F8C]" />}
+                                </div>
+                                <div className="flex-1">
+                                  <span className={`block font-bold text-sm ${isSelected ? 'text-[#087F8C]' : 'text-gray-900'}`}>
+                                    {opt.label}
+                                  </span>
+                                  {opt.sub && (
+                                    <span className="text-[11px] text-gray-400 font-medium block mt-0.5">
+                                      {opt.sub}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

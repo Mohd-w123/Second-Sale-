@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { deviceService } from '../services/device.service';
 import { quizService } from '../services/quiz.service';
 import { useQuote } from '../hooks/useQuote';
 import { useAuth } from '../hooks/useAuth';
-import { calculatePrice } from '../utils/priceCalculator';
+import { calculatePrice, isDeviceWarrantyEligible } from '../utils/priceCalculator';
 import { formatCurrency } from '../utils/formatCurrency';
 import Badge from '../components/ui/Badge';
 import Loader from '../components/ui/Loader';
@@ -43,7 +43,7 @@ const IconTrend = () => (
   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18" /><polyline points="17 6 23 6 23 12" /></svg>
 );
 
-const STEPS = [
+const BASE_TABLET_STEPS = [
   { id: 'screen', label: 'General & Screen' },
   { id: 'screen_issues', label: 'Screen Issues' },
   { id: 'body_condition', label: 'Body Condition' },
@@ -205,24 +205,70 @@ export default function TabletConditionQuizPage() {
     }
   }, [deviceAge]);
 
+  const effectiveQuizConfig = useMemo(() => (
+    (device?.hasCustomQuiz && device?.customQuiz?.steps?.length > 0) ? device.customQuiz : quizConfig
+  ), [device, quizConfig]);
+
+  // For tablets: warranty is ON by default unless explicitly disabled via device.isWarrantyEligible === false or quiz config manufacturer_warranty.enabled === false
+  const isTabletWarrantyEnabled = useMemo(() => {
+    if (!device) return true;
+    if (device.isWarrantyEligible === false) return false;
+    if (device.isWarrantyEligible === true) return true;
+    const allQs = (effectiveQuizConfig?.steps || []).flatMap(s => s.questions || []);
+    const wq = allQs.find(q => q.id === 'manufacturer_warranty');
+    if (wq && wq.enabled === false) return false;
+    return true;
+  }, [device, effectiveQuizConfig]);
+
+  const tabletWarrantyPeriodConfig = useMemo(() => {
+    const allQs = (effectiveQuizConfig?.steps || []).flatMap(s => s.questions || []);
+    return allQs.find(q => q.id === 'warranty_period') || null;
+  }, [effectiveQuizConfig]);
+
+  const tabletAgeOptions = useMemo(() => {
+    if (tabletWarrantyPeriodConfig?.options?.length > 0) {
+      return tabletWarrantyPeriodConfig.options.map(o => ({ id: o.id, label: o.label }));
+    }
+    return AGE_OPTIONS.map(label => ({ id: label, label }));
+  }, [tabletWarrantyPeriodConfig]);
+
+  const STEPS = useMemo(() => (
+    isTabletWarrantyEnabled
+      ? BASE_TABLET_STEPS
+      : BASE_TABLET_STEPS.filter(s => s.id !== 'warranty')
+  ), [isTabletWarrantyEnabled]);
+
+  useEffect(() => {
+    if (currentStepIndex >= STEPS.length) {
+      setCurrentStepIndex(Math.max(0, STEPS.length - 1));
+    }
+  }, [STEPS.length, currentStepIndex]);
+
+  useEffect(() => {
+    if (!isTabletWarrantyEnabled) {
+      setUnderWarranty(false);
+      setDeviceAge('Above 11 Months');
+    }
+  }, [isTabletWarrantyEnabled]);
+
   useEffect(() => {
     if (!device) return;
     const variant = device?.variants?.find(v => v.storage === storage || v.storage?.replace(/\s+/g, '') === storage?.replace(/\s+/g, '')) || device?.variants?.[0];
     const basePrice = variant?.basePrice || device?.basePrice || 0;
 
-    const effectiveQuizConfig = (device?.hasCustomQuiz && device?.customQuiz?.steps?.length > 0)
-      ? device.customQuiz
-      : quizConfig;
-
     // Calculate new price dynamically based on user inputs
-    const isUnderWarranty = underWarranty !== null ? underWarranty : (deviceAge !== 'Above 11 Months');
+    const isUnderWarranty = isTabletWarrantyEnabled
+      ? (underWarranty !== null ? underWarranty : (deviceAge !== 'Above 11 Months'))
+      : false;
+    const matchedAgeOpt = tabletAgeOptions.find(o => o.label === deviceAge || o.id === deviceAge);
     const result = calculatePrice({
       brand: device.brand,
       modelName: device.modelName,
       device,
       basePrice,
       deviceAge,
-      isWarrantyEligible: true,
+      mobileAge: matchedAgeOpt?.id || deviceAge,
+      isWarrantyEligible: isTabletWarrantyEnabled,
       ableToMakeCalls: ableToMakeCalls ?? true,
       isTouchScreenWorking: isTouchScreenWorking ?? true,
       isScreenOriginal: isScreenOriginal ?? true,
@@ -246,7 +292,9 @@ export default function TabletConditionQuizPage() {
     }
   }, [
     device,
-    quizConfig,
+    effectiveQuizConfig,
+    isTabletWarrantyEnabled,
+    tabletAgeOptions,
     deviceAge,
     ableToMakeCalls,
     isTouchScreenWorking,
@@ -269,18 +317,18 @@ export default function TabletConditionQuizPage() {
       const effectiveStorage = storage || variant?.storage || 'Standard';
       const basePrice = variant?.basePrice || device?.basePrice || 0;
 
-      const effectiveQuizConfig = (device?.hasCustomQuiz && device?.customQuiz?.steps?.length > 0)
-        ? device.customQuiz
-        : quizConfig;
-
-      const isUnderWarranty = underWarranty !== null ? underWarranty : (deviceAge !== 'Above 11 Months');
+      const isUnderWarranty = isTabletWarrantyEnabled
+        ? (underWarranty !== null ? underWarranty : (deviceAge !== 'Above 11 Months'))
+        : false;
+      const matchedAgeOpt = tabletAgeOptions.find(o => o.label === deviceAge || o.id === deviceAge);
       const freshBreakdown = breakdown || calculatePrice({
         brand: device?.brand,
         modelName: device?.modelName,
         device,
         basePrice,
         deviceAge,
-        isWarrantyEligible: true,
+        mobileAge: matchedAgeOpt?.id || deviceAge,
+        isWarrantyEligible: isTabletWarrantyEnabled,
         ableToMakeCalls: ableToMakeCalls ?? true,
         isTouchScreenWorking: isTouchScreenWorking ?? true,
         isScreenOriginal: isScreenOriginal ?? true,
@@ -882,19 +930,21 @@ export default function TabletConditionQuizPage() {
                   <div className="space-y-10">
                     {/* Q1: Age */}
                     <div className="space-y-4">
-                      <h3 className="text-lg font-bold text-[#111827]">1. How old is your tablet?</h3>
+                      <h3 className="text-lg font-bold text-[#111827]">
+                        1. {tabletWarrantyPeriodConfig?.title || 'How old is your tablet?'}
+                      </h3>
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                        {AGE_OPTIONS.map(age => (
+                        {tabletAgeOptions.map(age => (
                           <button
-                            key={age}
+                            key={age.id}
                             type="button"
-                            onClick={() => setDeviceAge(age)}
+                            onClick={() => setDeviceAge(age.label)}
                             className={`py-4 rounded-xl border-2 font-bold text-sm transition-all cursor-pointer
-                              ${deviceAge === age
+                              ${deviceAge === age.label
                                 ? 'border-[#087F8C] bg-[#E8F6F7] text-[#087F8C]'
                                 : 'border-gray-100 bg-white text-gray-500 hover:border-gray-200'}`}
                           >
-                            {age}
+                            {age.label}
                           </button>
                         ))}
                       </div>

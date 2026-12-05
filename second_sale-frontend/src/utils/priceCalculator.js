@@ -123,13 +123,39 @@ export const ISSUE_DEDUCTIONS = {
  * Cashify Rule: Determines if a device model is eligible for manufacturer warranty (launched within the last 3 years, 2023+).
  * Older legacy models (iPhone 11/12/13, Galaxy S21/S22, older 4G budget phones, etc.) skip the Age & Warranty step completely.
  */
-export function isDeviceWarrantyEligible(device) {
+export function isDeviceWarrantyEligible(device, quizConfig = null) {
   if (!device) return false;
 
-  // 1. Explicit admin/database override
+  // 1. Explicit admin/database override (Core Details / Custom Quiz Warranty ON/OFF control)
   if (typeof device.isWarrantyEligible === 'boolean') {
     return device.isWarrantyEligible;
   }
+
+  // 2. Model-specific Custom Quiz override: if admin explicitly disabled/removed manufacturer_warranty
+  const activeCustomQuiz = (device.hasCustomQuiz && device.customQuiz?.steps?.length > 0)
+    ? device.customQuiz
+    : null;
+  if (activeCustomQuiz) {
+    const allCustomQuestions = activeCustomQuiz.steps.flatMap(s => s.questions || []);
+    const customWarrantyQ = allCustomQuestions.find(q => q.id === 'manufacturer_warranty');
+    if (customWarrantyQ && customWarrantyQ.enabled === false) {
+      return false;
+    }
+    const hasDetailsStep = activeCustomQuiz.steps.some(s => s.id === 'device_details' || s.id === 'warranty_and_age');
+    if (hasDetailsStep && !customWarrantyQ) {
+      return false;
+    }
+  }
+
+  // 3. Global Category Quiz override: if admin disabled manufacturer_warranty globally
+  if (quizConfig?.steps?.length > 0) {
+    const globalQuestions = quizConfig.steps.flatMap(s => s.questions || []);
+    const globalWarrantyQ = globalQuestions.find(q => q.id === 'manufacturer_warranty');
+    if (globalWarrantyQ && globalWarrantyQ.enabled === false) {
+      return false;
+    }
+  }
+
   const currentYear = new Date().getFullYear();
   const minEligibleYear = currentYear - 3; // Within 3 years (e.g. 2023+)
 
@@ -174,17 +200,17 @@ export function isDeviceWarrantyEligible(device) {
 
     // Eligible Galaxy S series within 3 years: S23, S24, S25, S26 (and Plus, Ultra, FE)
     if (/(?:^|[^a-z0-9])s(23|24|25|26)(?:[^a-z0-9]|$)/i.test(text) ||
-        clean.includes('s23') || clean.includes('s24') || clean.includes('s25') || clean.includes('s26')) {
+      clean.includes('s23') || clean.includes('s24') || clean.includes('s25') || clean.includes('s26')) {
       return true;
     }
 
     // Eligible Galaxy Z series: Fold 5/6/7/8, Flip 5/6/7/8, Fold Special Edition, TriFold
     if (/(?:fold|flip)[^a-z0-9]*(5|6|7|8)\b/i.test(text) ||
-        clean.includes('fold5') || clean.includes('flip5') ||
-        clean.includes('fold6') || clean.includes('flip6') ||
-        clean.includes('fold7') || clean.includes('flip7') ||
-        clean.includes('fold8') || clean.includes('flip8') ||
-        clean.includes('foldspecial') || clean.includes('trifold')) {
+      clean.includes('fold5') || clean.includes('flip5') ||
+      clean.includes('fold6') || clean.includes('flip6') ||
+      clean.includes('fold7') || clean.includes('flip7') ||
+      clean.includes('fold8') || clean.includes('flip8') ||
+      clean.includes('foldspecial') || clean.includes('trifold')) {
       return true;
     }
 
@@ -387,6 +413,60 @@ export function calculatePrice({
   let warrantyDeductionPct = 0;
   const isSpecial = isSpecialModel(brand, modelName);
 
+  // Cashify-calibrated Apple iPhone benchmarks (Pro & Pro Max vs Standard 2-cam / Single-cam)
+  const brandLower = (brand || device?.brand || '').toLowerCase();
+  const modelLower = (modelName || device?.modelName || '').toLowerCase();
+  const isApplePhone = (brandLower.includes('apple') || modelLower.includes('iphone')) &&
+    (device?.category ? device.category === 'mobile' : !modelLower.includes('ipad'));
+  const isApplePro = isApplePhone && /\bpro\b/i.test(modelLower);
+  const isAppleDuo = isApplePhone && /\bduo\b/i.test(modelLower);
+
+  const APPLE_PRO_SCREEN_BODY = {
+    screen_cracked: 35,
+    screen_chipped: 25,
+    screen_scratches_major: 17,
+    screen_scratches_minor: 7,
+    deadPixels: 50,
+    dead_spots_lines: 35,
+    screen_spots_minor: 12,
+    screen_lines: 50,
+    screen_faded: 29,
+    screen_discoloration_major: 32,
+    screen_discoloration_minor: 12,
+    scratches: 5,
+    body_scratches_minor: 3,
+    body_dents_major: 5,
+    body_scratches_dents: 4,
+    panel_cracked: 11,
+    panel_missing: 11,
+    bent_curved: 11,
+    loose_screen: 11,
+  };
+
+  const APPLE_NORMAL_SCREEN_BODY = {
+    screen_cracked: 30,
+    screen_chipped: 25,
+    screen_scratches_major: 14,
+    screen_scratches_minor: 6,
+    deadPixels: 41,
+    dead_spots_lines: 30,
+    screen_spots_minor: 10,
+    screen_lines: 42,
+    screen_faded: 25,
+    screen_discoloration_major: 27,
+    screen_discoloration_minor: 10,
+    scratches: 4,
+    body_scratches_minor: 2,
+    body_dents_major: 5,
+    body_scratches_dents: 4,
+    panel_cracked: 11,
+    panel_missing: 11,
+    bent_curved: 11,
+    loose_screen: 11,
+  };
+
+  const appleBenchmarks = isApplePhone ? (isApplePro ? APPLE_PRO_SCREEN_BODY : APPLE_NORMAL_SCREEN_BODY) : null;
+
   // Safe percentage extractor: only returns valid 1-100 percentage values
   const sanitizePct = (val) => {
     const num = Number(val);
@@ -476,10 +556,18 @@ export function calculatePrice({
     }
 
     // 3. Market benchmark defaults
+    // 3. Apple iPhone Cashify benchmarks (Pro/Pro Max vs Normal 2-camera/single-camera)
+    if (appleBenchmarks && appleBenchmarks[baseKey] !== undefined) {
+      return appleBenchmarks[baseKey];
+    }
+
+    // 4. Market benchmark defaults
     return ISSUE_DEDUCTIONS[key] ?? 0;
   };
 
-  const isEligibleForWarranty = userSpecifiedWarrantyEligible ?? isDeviceWarrantyEligible(device);
+  const isEligibleForWarranty = (userSpecifiedWarrantyEligible !== undefined && userSpecifiedWarrantyEligible !== null)
+    ? userSpecifiedWarrantyEligible
+    : isDeviceWarrantyEligible(device, quizConfig);
 
   // 1. Dead device check (cannot make calls / does not switch on)
   const isDead = (doesTabletSwitchOn === false) || (ableToMakeCalls === false);
@@ -543,60 +631,141 @@ export function calculatePrice({
     const hasWarranty = isEligibleForWarranty && Boolean(underWarranty) && !hasScreenOrPanelDamage;
     const hasBill = Boolean(hasGSTBill);
 
-    // Helper: checks device-level admin overrides (functionalDeductions & deductions), then market benchmarks
-    const getWarrantyPct = (key, fallback) => {
-      // 1. Device-specific admin override (highest priority)
+    // Helper: finds a warranty_period / mobile_age option percentage from a given quiz config (supports 0%)
+    const findQuizAgePct = (cfg, optionId) => {
+      if (!cfg?.steps || !optionId) return null;
+      const ageIdAliases = {
+        below_3_months: ['below_3_months', '0 - 3 months', 'below 3 months', 'age_below_3_months'],
+        '3_to_6_months': ['3_to_6_months', '3 - 6 months', '3 months - 6 months', 'age_3_to_6_months'],
+        '6_to_11_months': ['6_to_11_months', '6 - 11 months', '6 months - 11 months', 'age_6_to_11_months'],
+        above_11_months: ['above_11_months', 'above 11 months', 'out of warranty'],
+      };
+      const matchTargets = [String(optionId).toLowerCase(), ...(ageIdAliases[optionId] || [])];
+
+      for (const step of cfg.steps) {
+        for (const q of (step.questions || [])) {
+          const isAgeQuestion = q.id === 'warranty_period' || step.id === 'mobile_age' || step.id === 'warranty_and_age';
+          if (!isAgeQuestion) continue;
+          for (const opt of (q.options || [])) {
+            const optId = String(opt.id || '').toLowerCase().trim();
+            const optLabel = String(opt.label || '').toLowerCase().trim();
+            if (optId === String(optionId).toLowerCase() || matchTargets.includes(optId) || matchTargets.includes(optLabel)) {
+              if (opt.deductionValue !== undefined && opt.deductionValue !== '' && opt.deductionType !== 'flat_inr') {
+                const v = Number(opt.deductionValue);
+                if (Number.isFinite(v) && v >= 0 && v <= 100) return v;
+              }
+            }
+          }
+        }
+      }
+      return null;
+    };
+
+    const customQuizSource = (device?.hasCustomQuiz && device?.customQuiz?.steps?.length > 0)
+      ? device.customQuiz
+      : null;
+
+    // Helper: resolves warranty & warranty-period percentages across Custom Quiz, Device Overrides, Global Quiz, and Defaults
+    const getWarrantyPct = (key, fallback, quizOptionId = null) => {
+      // 1. Model-specific Custom Quiz override (highest priority when active)
+      if (customQuizSource && quizOptionId) {
+        const cPct = findQuizAgePct(customQuizSource, quizOptionId);
+        if (cPct !== null) return cPct;
+      }
+
+      // 2. Device-specific admin override (Deductions & Bonuses / Warranty Panel)
       const devVal = device?.functionalDeductions?.[key] ?? device?.deductions?.[key] ?? device?.[key];
-      if (devVal !== undefined) {
+      if (devVal !== undefined && devVal !== '' && devVal !== null) {
         const v = Number(devVal);
-        if (Number.isFinite(v) && v > 0 && v <= 100) return v;
+        // For outOfWarranty, if untouched schema default (20), allow quizConfig above_11_months override if customized
+        if (key === 'outOfWarranty' && v === 20 && !customQuizSource) {
+          const gOut = findQuizAgePct(quizConfig, 'above_11_months');
+          if (gOut !== null && gOut !== 20) return gOut;
+        }
+        if (Number.isFinite(v) && v >= 0 && v <= 100) return v;
       }
-      // Check aliases configured in admin panel (e.g. noBill for noBillWarrantyLost)
-      if (key === 'noBillWarrantyLost' && device?.functionalDeductions?.noBill !== undefined) {
-        const v = Number(device.functionalDeductions.noBill);
-        if (Number.isFinite(v) && v > 0 && v <= 100) return v;
+
+      // 3. Global Category Quiz Config (AdminQuizConfig) or passed quizConfig
+      if (quizOptionId) {
+        const qPct = findQuizAgePct(quizConfig, quizOptionId);
+        if (qPct !== null) return qPct;
       }
-      if (key === 'outOfWarrantyAndNoBill' && device?.functionalDeductions?.outOfWarranty !== undefined) {
-        const ow = Number(device.functionalDeductions.outOfWarranty);
-        if (Number.isFinite(ow) && ow > 0 && ow <= 90) {
-          const nb = Number(device.functionalDeductions.noBill);
+
+      // 4. Out-of-warranty + No-Bill combined override derived from outOfWarranty if configured
+      // 4. Apple iPhone Cashify Warranty Period benchmarks (Duo: 8/11/22, Standard eligible iPhones: 11/14/24)
+      if (isApplePhone) {
+        const appleWarrantyBenchmarks = isAppleDuo
+          ? { age_below_3_months: 0, age_3_to_6_months: 8, age_6_to_11_months: 11, outOfWarranty: 22, outOfWarrantyAndNoBill: 22 }
+          : { age_below_3_months: 0, age_3_to_6_months: 11, age_6_to_11_months: 14, outOfWarranty: 24, outOfWarrantyAndNoBill: 24 };
+        if (appleWarrantyBenchmarks[key] !== undefined) {
+          // Only bypass if user explicitly customized outOfWarranty away from untouched schema default (20)
+          const devValCheck = device?.functionalDeductions?.[key];
+          if (key === 'outOfWarranty' && devValCheck === 20 && !customQuizSource) {
+            return appleWarrantyBenchmarks[key];
+          }
+          if (devValCheck === undefined || devValCheck === '' || devValCheck === null) {
+            return appleWarrantyBenchmarks[key];
+          }
+        }
+      }
+
+      // 5. Out-of-warranty + No-Bill combined override derived from outOfWarranty if configured
+      if (key === 'outOfWarrantyAndNoBill') {
+        const customOw = customQuizSource ? findQuizAgePct(customQuizSource, 'above_11_months') : null;
+        const devOw = device?.functionalDeductions?.outOfWarranty;
+        const ow = customOw ?? ((devOw !== undefined && devOw !== '' && devOw !== null) ? Number(devOw) : null);
+        if (ow !== null && Number.isFinite(ow) && ow > 0 && ow <= 90 && ow !== 20) {
+          const nb = Number(device?.functionalDeductions?.noBill);
           const add = (Number.isFinite(nb) && nb > 0 && nb <= 10) ? nb : 2;
           return Math.min(ow + add, 100);
         }
       }
-      // 2. Market benchmark
+
+      // 5. Market benchmark
+      // 6. Market benchmark
       const issueVal = ISSUE_DEDUCTIONS[key];
       if (issueVal !== undefined) {
         const v = Number(issueVal);
-        if (Number.isFinite(v) && v > 0 && v <= 100) return v;
+        if (Number.isFinite(v) && v >= 0 && v <= 100) return v;
       }
       return fallback;
     };
 
-    // Age bracket parsing
+    // Age bracket parsing (supports custom options added in quizConfig)
+    const rawAgeId = String(mobileAge || '').trim();
     const ageKey = String(mobileAge || deviceAge || '').toLowerCase();
-    const is3to6m = ageKey.includes('3_to_6') || ageKey.includes('3 - 6') || ageKey.includes('3 to 6') || ageKey.includes('3 months - 6 months');
-    const is6to11m = ageKey.includes('6_to_11') || ageKey.includes('6 - 11') || ageKey.includes('6 to 11') || ageKey.includes('6 months - 11 months');
-    const isAbove11m = !isEligibleForWarranty || ageKey.includes('above_11') || ageKey.includes('above 11') || ageKey.includes('>11');
+    const isBelow3m = rawAgeId === 'below_3_months' || ageKey.includes('below_3') || ageKey.includes('below 3') || ageKey.includes('0 - 3') || ageKey.includes('0-3');
+    const is3to6m = rawAgeId === '3_to_6_months' || ageKey.includes('3_to_6') || ageKey.includes('3 - 6') || ageKey.includes('3 to 6') || ageKey.includes('3 months - 6 months');
+    const is6to11m = rawAgeId === '6_to_11_months' || ageKey.includes('6_to_11') || ageKey.includes('6 - 11') || ageKey.includes('6 to 11') || ageKey.includes('6 months - 11 months');
+    const isAbove11m = !isEligibleForWarranty || rawAgeId === 'above_11_months' || ageKey.includes('above_11') || ageKey.includes('above 11') || ageKey.includes('>11');
 
     if (!isEligibleForWarranty || hasScreenOrPanelDamage) {
       // Out of warranty device or physical damage (Broken screen/panel voids warranty):
-      // Age question is skipped, apply 20% out-of-warranty deduction (or device custom override)
-      const outPct = getWarrantyPct('outOfWarranty', 20);
+      // Age question is skipped, apply out-of-warranty deduction
+      const outPct = getWarrantyPct('outOfWarranty', 20, 'above_11_months');
       warrantyDeductionPct = outPct;
       breakdown.outOfWarranty = outPct;
     } else if (hasWarranty && !isAbove11m && hasBill) {
       // Device under manufacturer warranty with valid bill
       if (is3to6m) {
-        const agePct = getWarrantyPct('age_3_to_6_months', 4);
+        const agePct = getWarrantyPct('age_3_to_6_months', 4, '3_to_6_months');
         warrantyDeductionPct = agePct;
-        breakdown.deviceAge = agePct;
+        if (agePct > 0) breakdown.deviceAge = agePct;
       } else if (is6to11m) {
-        const agePct = getWarrantyPct('age_6_to_11_months', 8);
+        const agePct = getWarrantyPct('age_6_to_11_months', 8, '6_to_11_months');
         warrantyDeductionPct = agePct;
-        breakdown.deviceAge = agePct;
+        if (agePct > 0) breakdown.deviceAge = agePct;
+      } else if (isBelow3m || !rawAgeId) {
+        const agePct = getWarrantyPct('age_below_3_months', 0, 'below_3_months');
+        warrantyDeductionPct = agePct;
+        if (agePct > 0) breakdown.deviceAge = agePct;
       } else {
-        // Below 3 months: 0% deduction
+        // Custom warranty period option added by admin in Custom Quiz / Category Quiz
+        const customPct = findQuizAgePct(customQuizSource || quizConfig, rawAgeId)
+          ?? findQuizAgePct(quizConfig, rawAgeId)
+          ?? 0;
+        warrantyDeductionPct = customPct;
+        if (customPct > 0) breakdown.deviceAge = customPct;
       }
     } else if (hasWarranty && !isAbove11m && !hasBill) {
       // In warranty window, but without bill → Apple/OEM rejects warranty claim
@@ -605,7 +774,7 @@ export function calculatePrice({
       breakdown.noBillWarrantyLost = noBillPct;
     } else if ((!hasWarranty || isAbove11m) && hasBill) {
       // Warranty expired, valid bill present
-      const expPct = getWarrantyPct('outOfWarranty', 20);
+      const expPct = getWarrantyPct('outOfWarranty', 20, 'above_11_months');
       warrantyDeductionPct = expPct;
       breakdown.outOfWarranty = expPct;
     } else {
@@ -684,7 +853,7 @@ export function calculatePrice({
       // Warranty-sensitive keys: use higher _ow rate when device is confirmed out-of-warranty
       // ONLY when admin has NOT set an explicit override in device.screenDeductions!
       let effectiveKey = id;
-      if (WARRANTY_SENSITIVE_SCREEN_KEYS.has(id) && underWarranty === false) {
+      if (!appleBenchmarks && WARRANTY_SENSITIVE_SCREEN_KEYS.has(id) && underWarranty === false) {
         const owKey = `${id}_ow`;
         if (device?.screenDeductions?.[id] === undefined && ISSUE_DEDUCTIONS[owKey] !== undefined) {
           effectiveKey = owKey;
@@ -797,58 +966,110 @@ export function calculatePrice({
  * and generation era (2nd to 14th Gen / Ultra / M-series).
  * Baseline is Intel Core i3 - 10th Gen = 0.
  */
+function resolveCpuGenNum(p, defaultGen = 10) {
+  const genMatch = p.match(/(\d+)(?:st|nd|rd|th)\s*gen/);
+  if (genMatch) {
+    const rawGen = parseInt(genMatch[1], 10);
+    if (p.includes('ryzen')) {
+      // Ryzen 2nd Gen ≈ 8th, 3rd ≈ 10th, 4th/5th ≈ 11th, 6th/7th ≈ 13th, 8th ≈ 14th
+      if (rawGen <= 2) return 8;
+      if (rawGen === 3) return 10;
+      if (rawGen === 4 || rawGen === 5) return 11;
+      if (rawGen === 6 || rawGen === 7) return 13;
+      return 14;
+    }
+    return rawGen;
+  }
+
+  if (p.includes('series 3') || p.includes('x2 elite')) return 16;
+  if (p.includes('series 2') || p.includes('ryzen ai') || p.includes('x elite')) return 15;
+  if (p.includes('ultra') || p.includes('series 1') || p.includes('x plus') || /\bsnapdragon\s+x\b/.test(p)) return 14;
+  if (p.includes('8cx gen 3') || p.includes('sq 2') || p.includes('threadripper')) return 12;
+  if (p.includes('7c+ gen 3')) return 11;
+  if (p.includes('7c gen 2') || p.includes('sq 1') || p.includes('xeon')) return 10;
+  if (p.includes('apple m4') || p.includes('apple m5') || p.includes('apple a18')) return 14;
+  if (p.includes('apple m3')) return 13;
+  if (p.includes('apple m2')) return 12;
+  if (p.includes('apple m1')) return 11;
+  if (
+    p.includes('core 2 duo') || p.includes('atom') || p.includes('e-series') ||
+    p.includes('e1') || p.includes('e2') || p.includes('c-60') || p.includes('c-70') ||
+    p.includes('brazos') || p.includes('quad core')
+  ) return 3;
+  if (
+    p.includes('celeron') || p.includes('pentium') || p.includes('a-series') ||
+    /\ba(4|6|8|9|10|15)\b/.test(p) || p.includes('core m') || p.includes('fx')
+  ) return 4;
+
+  return defaultGen;
+}
+
+function getCpuTierKey(p) {
+  // Check Intel Core M / Celeron / Pentium / legacy AMD before Apple M-series so "core m3/m5/m7" never hits Apple M3/M5
+  if (
+    p.includes('core m') || p.includes('celeron') || p.includes('pentium') ||
+    p.includes('athlon') || p.includes('a-series') || p.includes('e-series') ||
+    /\ba(4|6|8|9|10|15)\b/.test(p) || /\be[12]\b/.test(p) || p.includes('c-60') ||
+    p.includes('c-70') || p.includes('brazos') || p.includes('core 2 duo') ||
+    p.includes('atom') || p.includes('quad core') || p.includes('fx')
+  ) {
+    return 'budget';
+  }
+  if (
+    p.includes('i9') || p.includes('ryzen 9') || p.includes('ryzen ai 9') ||
+    p.includes('ultra 9') || p.includes('core 9') || p.includes('threadripper') ||
+    p.includes('x2 elite') || p.includes('m1 max') || p.includes('m1 ultra') ||
+    p.includes('m2 max') || p.includes('m2 ultra') || p.includes('m3 max') ||
+    p.includes('m4 max') || p.includes('m5 max')
+  ) {
+    return 'flagship';
+  }
+  if (
+    p.includes('i7') || p.includes('ryzen 7') || p.includes('ryzen ai 7') ||
+    p.includes('ultra 7') || p.includes('core 7') || p.includes('xeon') ||
+    p.includes('x elite') || p.includes('8cx') || p.includes('m1 pro') ||
+    p.includes('m2 pro') || p.includes('m3 pro') || p.includes('m4 pro') ||
+    p.includes('m5 pro')
+  ) {
+    return 'performance';
+  }
+  if (
+    p.includes('i5') || p.includes('ryzen 5') || p.includes('ryzen ai 5') ||
+    p.includes('ultra 5') || p.includes('core 5') || p.includes('x plus') ||
+    /\bsnapdragon\s+x\b/.test(p) || p.includes('sq 2') || p.includes('sq 1') ||
+    p.includes('apple m') || p.includes('apple a18') || p.trim() === 'amd ryzen'
+  ) {
+    return 'mainstream';
+  }
+  if (
+    p.includes('i3') || p.includes('ryzen 3') || p.includes('ultra 3') ||
+    p.includes('core 3') || p.includes('7c')
+  ) {
+    return 'entry';
+  }
+  return 'entry';
+}
+
 export function getProcessorScore(procStr) {
   if (!procStr) return 0;
   const p = procStr.toLowerCase();
 
   // 1. Tier Valuation (Relative to Core i3 = 0)
-  let tierVal = 0;
-  if (p.includes('i9') || p.includes('ryzen 9') || p.includes('ultra 9') || p.includes('m3 max') || p.includes('m4 max') || p.includes('m5 max')) {
-    tierVal = 6700; // Flagship
-  } else if (p.includes('i7') || p.includes('ryzen 7') || p.includes('ultra 7') || p.includes('m1 pro') || p.includes('m2 pro') || p.includes('m3 pro') || p.includes('m4 pro')) {
-    tierVal = 3200; // Performance
-  } else if (p.includes('i5') || p.includes('ryzen 5') || p.includes('ultra 5') || p.includes('m1') || p.includes('m2') || p.includes('m3') || p.includes('m4') || p.includes('m5')) {
-    tierVal = 1200; // Mainstream (+1200 over i3)
-  } else if (p.includes('i3') || p.includes('ryzen 3') || p.includes('ultra 3')) {
-    tierVal = 0;    // Baseline
-  } else if (p.includes('celeron') || p.includes('pentium') || p.includes('athlon') || p.includes('a-series') || p.includes('e-series') || p.includes('a4') || p.includes('a6') || p.includes('a8') || p.includes('a10') || p.includes('core 2 duo') || p.includes('core m') || p.includes('atom')) {
-    tierVal = -2000; // Budget / legacy entry
-  }
+  const tier = getCpuTierKey(p);
+  const tierVal = tier === 'flagship' ? 6700
+    : tier === 'performance' ? 3200
+    : tier === 'mainstream' ? 1200
+    : tier === 'budget' ? -2000
+    : 0;
 
   // 2. Generation Era Valuation (Relative to 10th Gen = 0)
   let genVal = 0;
-  const genMatch = p.match(/(\d+)(?:st|nd|rd|th)\s*gen/);
-  let genNum = 10; // Default baseline = 10th Gen
-
-  if (genMatch) {
-    const rawGen = parseInt(genMatch[1], 10);
-    if (p.includes('ryzen')) {
-      // Map Ryzen generations to Intel equivalents:
-      // Ryzen 2nd Gen ≈ 8th Gen, Ryzen 3rd Gen ≈ 10th Gen, Ryzen 4th/5th Gen ≈ 11th Gen, Ryzen 6th/7th Gen ≈ 13th Gen, Ryzen 8th Gen ≈ 14th Gen
-      if (rawGen <= 2) genNum = 8;
-      else if (rawGen === 3) genNum = 10;
-      else if (rawGen === 4 || rawGen === 5) genNum = 11;
-      else if (rawGen === 6 || rawGen === 7) genNum = 13;
-      else genNum = 14;
-    } else {
-      genNum = rawGen;
-    }
-  } else if (p.includes('ultra') || p.includes('series 1') || p.includes('series 2') || p.includes('series 3') || p.includes('elite') || p.includes('ryzen ai')) {
-    genNum = 14;
-  } else if (p.includes('apple m4') || p.includes('apple m5')) {
-    genNum = 14;
-  } else if (p.includes('apple m3')) {
-    genNum = 13;
-  } else if (p.includes('apple m2')) {
-    genNum = 12;
-  } else if (p.includes('apple m1')) {
-    genNum = 11;
-  } else if (p.includes('core 2 duo') || p.includes('atom') || p.includes('e-series') || p.includes('e1') || p.includes('c-60') || p.includes('c-70') || p.includes('brazos')) {
-    genNum = 3;
-  }
+  const genNum = resolveCpuGenNum(p, 10);
 
   // Map generation number to market value relative to 10th Gen (0):
-  if (genNum >= 14) genVal = 6500;
+  if (genNum >= 16) genVal = 8200;
+  else if (genNum === 15) genVal = 7300;
+  else if (genNum === 14) genVal = 6500;
   else if (genNum === 13) genVal = 4500;
   else if (genNum === 12) genVal = 2800;
   else if (genNum === 11) genVal = 1200;
@@ -879,12 +1100,7 @@ export function getProcessorIncrement(processorStr) {
 
 function getGenNum(str) {
   if (!str) return 8;
-  const s = str.toLowerCase();
-  const m = s.match(/(\d+)(?:st|nd|rd|th)\s*gen/);
-  if (m) return parseInt(m[1], 10);
-  if (s.includes('ultra') || s.includes('series 1') || s.includes('series 2') || s.includes('series 3') || s.includes('ryzen ai')) return 14;
-  if (s.includes('core 2 duo') || s.includes('atom') || s.includes('brazos')) return 3;
-  return 8;
+  return resolveCpuGenNum(str.toLowerCase(), 8);
 }
 
 function getGenMultiplier(genNum) {
@@ -906,33 +1122,17 @@ export function getCpuBasePrice(procStr) {
   const p = procStr.toLowerCase();
 
   // 1. Generation Era Extraction
-  const genMatch = p.match(/(\d+)(?:st|nd|rd|th)\s*gen/);
-  let genNum = 5; // Default unversioned baseline = 5th Gen
-
-  if (genMatch) {
-    const rawGen = parseInt(genMatch[1], 10);
-    if (p.includes('ryzen')) {
-      if (rawGen <= 2) genNum = 8;
-      else if (rawGen === 3) genNum = 10;
-      else if (rawGen === 4 || rawGen === 5) genNum = 11;
-      else if (rawGen === 6 || rawGen === 7) genNum = 13;
-      else genNum = 14;
-    } else {
-      genNum = rawGen;
-    }
-  } else if (p.includes('ultra') || p.includes('series 1') || p.includes('series 2') || p.includes('series 3') || p.includes('elite') || p.includes('ryzen ai')) {
-    genNum = 14;
-  } else if (p.includes('core 2 duo') || p.includes('atom') || p.includes('brazos')) {
-    genNum = 3;
-  } else if (p.includes('celeron') || p.includes('pentium') || p.includes('a-series') || p.includes('fx')) {
-    genNum = 4;
-  } else if (p.includes('i9') || p.includes('ryzen 9')) {
-    genNum = 8;
+  let defaultGen = 5;
+  if ((p.includes('i9') || p.includes('ryzen 9')) && !p.match(/(\d+)(?:st|nd|rd|th)\s*gen/)) {
+    defaultGen = 8;
   }
+  const genNum = resolveCpuGenNum(p, defaultGen);
 
   // 2. Base value by Generation Era (Calibrated against Core i5 Cashify benchmarks)
   let genBase = 8010;
-  if (genNum >= 14) genBase = 37000;
+  if (genNum >= 16) genBase = 41500;
+  else if (genNum === 15) genBase = 39000;
+  else if (genNum === 14) genBase = 37000;
   else if (genNum === 13) genBase = 34000;
   else if (genNum === 12) genBase = 29000;
   else if (genNum === 11) genBase = 25500; // 11th Gen Core i5 (25500 + 1500 + 2200 = 29200 -> * 0.80 = 23360)
@@ -945,16 +1145,17 @@ export function getCpuBasePrice(procStr) {
   else if (genNum <= 4) genBase = 5000;
 
   // 3. Family Tier Adjustments (Relative to Core i5 = 0, calibrated against Cashify quotes)
+  const tier = getCpuTierKey(p);
   let tierDelta = 0;
-  if (p.includes('i9') || p.includes('ryzen 9') || p.includes('ultra 9')) {
+  if (tier === 'flagship') {
     tierDelta = genNum >= 10 ? 12000 : 6000;
-  } else if (p.includes('i7') || p.includes('ryzen 7') || p.includes('ultra 7')) {
+  } else if (tier === 'performance') {
     tierDelta = genNum >= 10 ? (genNum >= 12 ? 5000 : 7000) : 3000;
-  } else if (p.includes('i5') || p.includes('ryzen 5') || p.includes('ultra 5')) {
+  } else if (tier === 'mainstream') {
     tierDelta = 0; // i5 is reference
-  } else if (p.includes('i3') || p.includes('ryzen 3') || p.includes('ultra 3')) {
+  } else if (tier === 'entry') {
     tierDelta = -2500;
-  } else if (p.includes('celeron') || p.includes('pentium') || p.includes('athlon') || p.includes('atom') || p.includes('a-series') || p.includes('fx')) {
+  } else if (tier === 'budget') {
     tierDelta = -4000;
   }
 
@@ -1296,11 +1497,11 @@ export function calculateLaptopPrice(device, selections) {
   const brandName = (device?.brand || '').toLowerCase();
   const modelStr = (device?.modelName || device?.name || '').toLowerCase();
   const isMac = brandName.includes('apple') || modelStr.includes('macbook');
-  const isGamingSku = (device?.tier || '').toLowerCase().includes('gaming') || 
-                      modelStr.includes('gaming') || modelStr.includes('legion') || 
-                      modelStr.includes('rog') || modelStr.includes('tuf') || 
-                      modelStr.includes('nitro') || modelStr.includes('predator') || 
-                      modelStr.includes('alienware') || modelStr.includes('g15');
+  const isGamingSku = (device?.tier || '').toLowerCase().includes('gaming') ||
+    modelStr.includes('gaming') || modelStr.includes('legion') ||
+    modelStr.includes('rog') || modelStr.includes('tuf') ||
+    modelStr.includes('nitro') || modelStr.includes('predator') ||
+    modelStr.includes('alienware') || modelStr.includes('g15');
 
   if (exactVariant && exactVariant.basePrice) {
     basePrice = Number(exactVariant.basePrice);

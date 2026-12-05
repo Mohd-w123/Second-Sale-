@@ -157,6 +157,7 @@ export const updateQuizByCategory = async (req, res, next) => {
         subtitle: q.subtitle || '',
         type: ['yes_no', 'single_choice', 'multi_choice'].includes(q.type) ? q.type : 'yes_no',
         required: q.required !== undefined ? Boolean(q.required) : true,
+        enabled: q.enabled !== undefined ? Boolean(q.enabled) : true,
         options: (q.options || []).map((opt, oIdx) => ({
           id: opt.id || `opt_${sIdx}_${qIdx}_${oIdx}_${Date.now()}`,
           label: opt.label || `Option ${oIdx + 1}`,

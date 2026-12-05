@@ -157,23 +157,24 @@ const MOBILE_DEFECT_GROUPS = [
     parentKey: 'defect_body_scratch_dent',
     parentDefault: 10,
     subDefects: [
-      { key: 'scratches', label: 'More than 2 Body Scratches', target: 'bodyDeductions', default: 10 },
-      { key: 'body_scratches_minor', label: '1-2 Minor Body Scratches', target: 'bodyDeductions', default: 4 },
-      { key: 'bent_curved', label: 'Major Dent(s) / Bent Frame', target: 'bodyDeductions', default: 20 },
-      { key: 'body_scratches_dents', label: '1-2 Minor Body Dents', target: 'bodyDeductions', default: 8 },
+      { key: 'scratches', label: 'More than 2 Body Scratches', target: 'bodyDeductions', default: 5 },
+      { key: 'body_scratches_minor', label: '1-2 Minor Body Scratches', target: 'bodyDeductions', default: 3 },
+      { key: 'body_dents_major', label: 'Major Dent(s) or > 2 Dents', target: 'bodyDeductions', default: 5 },
+      { key: 'body_scratches_dents', label: '1-2 Minor Body Dents', target: 'bodyDeductions', default: 4 },
     ]
   },
   {
     id: 'defect_panel_missing_broken',
     target: 'bodyDeductions',
     title: 'Device Panel Missing / Broken',
-    subtitle: 'Back panel condition & frame separation',
+    subtitle: 'Back panel condition, bent frame & frame separation',
     parentKey: 'defect_panel_missing_broken',
     parentDefault: 15,
     subDefects: [
-      { key: 'panel_cracked', label: 'Cracked Side / Back Panel', target: 'bodyDeductions', default: 12 },
-      { key: 'panel_missing', label: 'Missing Side / Back Panel', target: 'bodyDeductions', default: 18 },
-      { key: 'loose_screen', label: 'Loose Screen / Frame Gap', target: 'bodyDeductions', default: 10 },
+      { key: 'panel_cracked', label: 'Cracked Side / Back Panel', target: 'bodyDeductions', default: 11 },
+      { key: 'panel_missing', label: 'Missing Side / Back Panel', target: 'bodyDeductions', default: 11 },
+      { key: 'bent_curved', label: 'Bent / Curved Panel', target: 'bodyDeductions', default: 11 },
+      { key: 'loose_screen', label: 'Loose Screen / Frame Gap', target: 'bodyDeductions', default: 11 },
       { key: 'hinge_damaged', label: 'Hinge Damaged / Loose / Not Opening Flat (Fold/Flip)', target: 'bodyDeductions', default: 20 },
     ]
   },
@@ -210,7 +211,8 @@ const BODY_DEDUCTION_LABELS = {
   defect_panel_missing_broken: 'Device panel missing/broken (Parent %)',
   scratches: 'More than 2 Body Scratches (%)',
   body_scratches_minor: '1-2 Minor Body Scratches (%)',
-  bent_curved: 'Major Dent(s) / Bent Frame (%)',
+  bent_curved: 'Bent / Curved Panel (%)',
+  body_dents_major: 'Major Dents on Body (%)',
   body_scratches_dents: '1-2 Minor Body Dents (%)',
   panel_cracked: 'Cracked Side / Back Panel (%)',
   panel_missing: 'Missing Side / Back Panel (%)',
@@ -247,6 +249,11 @@ const MOBILE_FUNCTIONAL_LABELS = {
   screenFaulty: 'Touch Screen Faulty (%)',
   copyScreen: 'Screen Changed / Not Original (%)',
   outOfWarranty: 'Device Out of Warranty (%)',
+  age_below_3_months: 'Warranty Period: Below 3 Months (%)',
+  age_3_to_6_months: 'Warranty Period: 3 – 6 Months (%)',
+  age_6_to_11_months: 'Warranty Period: 6 – 11 Months (%)',
+  noBillWarrantyLost: 'Under Warranty (No GST Bill) (%)',
+  outOfWarrantyAndNoBill: 'Out of Warranty + No GST Bill (%)',
   noBill: 'No Valid GST Bill (%)',
   eSIM: 'eSIM Only Global Variant (%)',
   noBox: 'Original Box Missing (%)',
@@ -417,7 +424,7 @@ export default function AdminDevices() {
           setBrandSuggestions(res.data.map((b) => b.name));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const handleUploadDeviceImg = async (file) => {
@@ -573,11 +580,42 @@ export default function AdminDevices() {
         const cat = formData.category || 'mobile';
         const res = await quizService.getQuizByCategory(cat);
         const masterQuiz = res?.data?.quiz || res?.data || res;
-        setFormData(prev => ({
-          ...prev,
-          hasCustomQuiz: true,
-          customQuiz: JSON.parse(JSON.stringify(masterQuiz || { steps: [] })),
-        }));
+        setFormData(prev => {
+          const clonedQuiz = JSON.parse(JSON.stringify(masterQuiz || { steps: [] }));
+          const optMap = {
+            below_3_months: prev.functionalDeductions?.age_below_3_months,
+            '3_to_6_months': prev.functionalDeductions?.age_3_to_6_months,
+            '6_to_11_months': prev.functionalDeductions?.age_6_to_11_months,
+            above_11_months: prev.functionalDeductions?.outOfWarranty,
+          };
+          if (clonedQuiz.steps?.length > 0) {
+            clonedQuiz.steps = clonedQuiz.steps.map(st => ({
+              ...st,
+              questions: (st.questions || []).map(q => {
+                if (q.id === 'manufacturer_warranty' && prev.isWarrantyEligible === false) {
+                  return { ...q, enabled: false };
+                }
+                if (q.id === 'warranty_period' || st.id === 'mobile_age' || st.id === 'warranty_and_age') {
+                  return {
+                    ...q,
+                    options: (q.options || []).map(opt => {
+                      const overrideVal = optMap[opt.id];
+                      return (overrideVal !== undefined && overrideVal !== '' && overrideVal !== null)
+                        ? { ...opt, deductionValue: Number(overrideVal) }
+                        : opt;
+                    }),
+                  };
+                }
+                return q;
+              }),
+            }));
+          }
+          return {
+            ...prev,
+            hasCustomQuiz: true,
+            customQuiz: clonedQuiz,
+          };
+        });
       } catch (err) {
         console.error('Failed to clone category quiz:', err);
         setFormData(prev => ({
@@ -610,9 +648,73 @@ export default function AdminDevices() {
       const quiz = prev.customQuiz || { steps: [] };
       const steps = [...quiz.steps];
       const questions = [...steps[sIdx].questions];
-      questions[qIdx] = { ...questions[qIdx], [field]: val };
+      const targetQuestion = questions[qIdx];
+      questions[qIdx] = { ...targetQuestion, [field]: val };
       steps[sIdx] = { ...steps[sIdx], questions };
-      return { ...prev, customQuiz: { ...quiz, steps } };
+      const next = { ...prev, customQuiz: { ...quiz, steps } };
+      // Sync manufacturer_warranty enabled state with isWarrantyEligible
+      if (targetQuestion?.id === 'manufacturer_warranty' && field === 'enabled') {
+        next.isWarrantyEligible = val ? true : false;
+      }
+      return next;
+    });
+  };
+
+  // Sync helper: sets Warranty ON/OFF/Auto from Model Quiz (Custom) tab and updates customQuiz if active
+  const handleSetWarrantyMode = (mode) => {
+    const nextVal = mode === 'auto' ? null : mode === 'on';
+    setFormData(prev => {
+      const next = { ...prev, isWarrantyEligible: nextVal };
+      if (prev.customQuiz?.steps?.length > 0) {
+        next.customQuiz = {
+          ...prev.customQuiz,
+          steps: prev.customQuiz.steps.map(step => ({
+            ...step,
+            questions: (step.questions || []).map(q =>
+              q.id === 'manufacturer_warranty'
+                ? { ...q, enabled: mode !== 'off' }
+                : q
+            ),
+          })),
+        };
+      }
+      return next;
+    });
+  };
+
+  // Sync helper: sets Warranty Period percentage both on functionalDeductions AND customQuiz warranty_period options
+  const handleWarrantyPeriodPctChange = (deductionKey, customOptId, val) => {
+    const numeric = val === '' ? '' : parseFloat(val);
+    setFormData(prev => {
+      const next = {
+        ...prev,
+        functionalDeductions: {
+          ...(prev.functionalDeductions || {}),
+          [deductionKey]: numeric,
+        },
+      };
+      if (customOptId && prev.customQuiz?.steps?.length > 0) {
+        next.customQuiz = {
+          ...prev.customQuiz,
+          steps: prev.customQuiz.steps.map(step => ({
+            ...step,
+            questions: (step.questions || []).map(q => {
+              if (q.id !== 'warranty_period' && step.id !== 'mobile_age' && step.id !== 'warranty_and_age') {
+                return q;
+              }
+              return {
+                ...q,
+                options: (q.options || []).map(opt =>
+                  opt.id === customOptId
+                    ? { ...opt, deductionValue: numeric === '' ? 0 : numeric }
+                    : opt
+                ),
+              };
+            }),
+          })),
+        };
+      }
+      return next;
     });
   };
 
@@ -621,11 +723,28 @@ export default function AdminDevices() {
       const quiz = prev.customQuiz || { steps: [] };
       const steps = [...quiz.steps];
       const questions = [...steps[sIdx].questions];
-      const options = [...questions[qIdx].options];
-      options[oIdx] = { ...options[oIdx], [field]: field === 'deductionValue' ? (val === '' ? '' : Number(val)) : val };
-      questions[qIdx] = { ...questions[qIdx], options };
+      const targetQuestion = questions[qIdx];
+      const options = [...targetQuestion.options];
+      const targetOption = options[oIdx];
+      const parsedVal = field === 'deductionValue' ? (val === '' ? '' : Number(val)) : val;
+      options[oIdx] = { ...targetOption, [field]: parsedVal };
+      questions[qIdx] = { ...targetQuestion, options };
       steps[sIdx] = { ...steps[sIdx], questions };
-      return { ...prev, customQuiz: { ...quiz, steps } };
+      const next = { ...prev, customQuiz: { ...quiz, steps } };
+      // Sync warranty_period percentages back to functionalDeductions
+      if (field === 'deductionValue' && (targetQuestion?.id === 'warranty_period' || steps[sIdx]?.id === 'mobile_age' || steps[sIdx]?.id === 'warranty_and_age')) {
+        const keyMap = {
+          below_3_months: 'age_below_3_months',
+          '3_to_6_months': 'age_3_to_6_months',
+          '6_to_11_months': 'age_6_to_11_months',
+          above_11_months: 'outOfWarranty',
+        };
+        const fdKey = keyMap[targetOption?.id];
+        if (fdKey) {
+          next.functionalDeductions = { ...(prev.functionalDeductions || {}), [fdKey]: parsedVal };
+        }
+      }
+      return next;
     });
   };
 
@@ -737,11 +856,30 @@ export default function AdminDevices() {
       return;
     }
 
+    const cleanDict = (obj) => {
+      if (!obj || typeof obj !== 'object') return obj;
+      const out = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (v !== '' && v !== null && v !== undefined && !Number.isNaN(v)) {
+          out[k] = v;
+        }
+      }
+      return out;
+    };
+
+    const payload = {
+      ...formData,
+      releaseYear: formData.releaseYear === '' ? null : formData.releaseYear,
+      functionalDeductions: cleanDict(formData.functionalDeductions),
+      screenDeductions: cleanDict(formData.screenDeductions),
+      bodyDeductions: cleanDict(formData.bodyDeductions),
+    };
+
     try {
       if (selectedDevice) {
-        await adminService.updateDevice(selectedDevice._id, formData);
+        await adminService.updateDevice(selectedDevice._id, payload);
       } else {
-        await adminService.createDevice(formData);
+        await adminService.createDevice(payload);
       }
       setShowModal(false);
       fetchDevices();
@@ -1034,14 +1172,6 @@ export default function AdminDevices() {
                 </button>
                 <button
                   type="button"
-                  className={`admin-tab ${modalTab === 'multipliers' ? 'active' : ''}`}
-                  onClick={() => setModalTab('multipliers')}
-                >
-                  <Percent size={14} className="inline mr-1" />
-                  Multipliers
-                </button>
-                <button
-                  type="button"
                   className={`admin-tab ${modalTab === 'deductions' ? 'active' : ''}`}
                   onClick={() => setModalTab('deductions')}
                 >
@@ -1165,9 +1295,8 @@ export default function AdminDevices() {
                         )}
                       </div>
                       <div className="flex items-center gap-2">
-                        <label className={`flex-1 flex items-center justify-center gap-2 h-[42px] px-3.5 rounded-[10px] border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 hover:border-[#087F8C] cursor-pointer font-bold text-xs text-slate-700 transition-all ${
-                          uploadingImage ? 'opacity-60 cursor-not-allowed' : ''
-                        }`}>
+                        <label className={`flex-1 flex items-center justify-center gap-2 h-[42px] px-3.5 rounded-[10px] border border-[#E2E8F0] bg-[#F8FAFC] hover:bg-slate-100 hover:border-[#087F8C] cursor-pointer font-bold text-xs text-slate-700 transition-all ${uploadingImage ? 'opacity-60 cursor-not-allowed' : ''
+                          }`}>
                           {uploadingImage ? (
                             <>
                               <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#087F8C]" />
@@ -1349,6 +1478,111 @@ export default function AdminDevices() {
               {/* TAB 5: MODEL-SPECIFIC QUIZ */}
               {modalTab === 'quiz' && (
                 <div className="space-y-6 max-h-[500px] overflow-y-auto pr-2">
+                  {/* Warranty & Warranty Period Quick Control (Mobile & Tablet) */}
+                  {(formData.category === 'mobile' || formData.category === 'tablet') && (() => {
+                    const warrantyMode = formData.isWarrantyEligible === null || formData.isWarrantyEligible === undefined
+                      ? 'auto'
+                      : formData.isWarrantyEligible
+                        ? 'on'
+                        : 'off';
+
+                    const getPeriodVal = (deductionKey, customOptId) => {
+                      if (formData.hasCustomQuiz && customOptId && formData.customQuiz?.steps?.length > 0) {
+                        for (const st of formData.customQuiz.steps) {
+                          for (const q of (st.questions || [])) {
+                            if (q.id === 'warranty_period' || st.id === 'mobile_age' || st.id === 'warranty_and_age') {
+                              const found = (q.options || []).find(o => o.id === customOptId);
+                              if (found && found.deductionValue !== undefined && found.deductionValue !== '') {
+                                return found.deductionValue;
+                              }
+                            }
+                          }
+                        }
+                      }
+                      return formData.functionalDeductions?.[deductionKey] ?? '';
+                    };
+
+                    return (
+                      <div className="bg-[#E8F6F7]/50 border border-[#087F8C]/25 rounded-xl p-5 space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div>
+                            <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-[#087F8C]" />
+                              Warranty Question &amp; Warranty Period Control
+                            </h4>
+                            <p className="text-xs text-slate-600 mt-0.5">
+                              Turn the Warranty question ON or OFF for this model, and customize the deduction % for each warranty period bracket.
+                            </p>
+                          </div>
+
+                          {/* ON / OFF / Auto Segmented Control */}
+                          <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 shadow-xs shrink-0">
+                            {[
+                              { id: 'auto', label: 'Auto (3-Yr)' },
+                              { id: 'on', label: 'ON' },
+                              { id: 'off', label: 'OFF' },
+                            ].map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => handleSetWarrantyMode(opt.id)}
+                                className={`px-3 py-1.5 text-xs font-bold rounded-md transition cursor-pointer ${warrantyMode === opt.id
+                                    ? opt.id === 'off'
+                                      ? 'bg-rose-600 text-white shadow-xs'
+                                      : 'bg-[#087F8C] text-white shadow-xs'
+                                    : 'text-slate-600 hover:bg-slate-100'
+                                  }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {warrantyMode === 'off' ? (
+                          <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800 font-medium">
+                            Warranty is turned <strong>OFF</strong> for this model. Customers will skip Warranty, GST Bill, and Warranty Period questions.
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5 pt-1">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                              Warranty Period Deduction Percentages (%) — Leave blank to use Category Default
+                            </span>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                              {[
+                                { label: 'Below 3 Months (%)', key: 'age_below_3_months', optId: 'below_3_months', ph: '0' },
+                                { label: '3 – 6 Months (%)', key: 'age_3_to_6_months', optId: '3_to_6_months', ph: '4' },
+                                { label: '6 – 11 Months (%)', key: 'age_6_to_11_months', optId: '6_to_11_months', ph: '8' },
+                                { label: 'Out of Warranty (>11M) (%)', key: 'outOfWarranty', optId: 'above_11_months', ph: '20' },
+                                { label: 'In Warranty (No Bill) (%)', key: 'noBillWarrantyLost', optId: null, ph: '12' },
+                                { label: 'Out of Warranty + No Bill (%)', key: 'outOfWarrantyAndNoBill', optId: null, ph: '22' },
+                              ].map((item) => (
+                                <div key={item.key} className="bg-white border border-slate-200 rounded-lg p-2.5">
+                                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                    {item.label}
+                                  </label>
+                                  <div className="relative flex items-center">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      max="100"
+                                      step="any"
+                                      placeholder={item.ph}
+                                      value={getPeriodVal(item.key, item.optId)}
+                                      onChange={(e) => handleWarrantyPeriodPctChange(item.key, item.optId, e.target.value)}
+                                      className="w-full text-xs font-bold px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded focus:ring-1 focus:ring-[#087F8C] focus:border-[#087F8C] focus:outline-none pr-6"
+                                    />
+                                    <span className="absolute right-2 text-xs font-bold text-slate-400 pointer-events-none">%</span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* Mode Selector Card */}
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-4">
                     <div>
@@ -1365,15 +1599,13 @@ export default function AdminDevices() {
                       {/* Option 1: Category Master */}
                       <div
                         onClick={() => handleToggleCustomQuiz(false)}
-                        className={`cursor-pointer p-4 rounded-xl border-2 transition flex items-start gap-3 ${
-                          !formData.hasCustomQuiz
+                        className={`cursor-pointer p-4 rounded-xl border-2 transition flex items-start gap-3 ${!formData.hasCustomQuiz
                             ? 'border-emerald-600 bg-white shadow-sm'
                             : 'border-slate-200 bg-white/60 hover:border-slate-300'
-                        }`}
+                          }`}
                       >
-                        <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center mt-0.5 ${
-                          !formData.hasCustomQuiz ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300'
-                        }`}>
+                        <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center mt-0.5 ${!formData.hasCustomQuiz ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300'
+                          }`}>
                           {!formData.hasCustomQuiz && <div className="w-2 h-2 rounded-full bg-white" />}
                         </div>
                         <div>
@@ -1389,15 +1621,13 @@ export default function AdminDevices() {
                       {/* Option 2: Custom Quiz for this Model */}
                       <div
                         onClick={() => handleToggleCustomQuiz(true)}
-                        className={`cursor-pointer p-4 rounded-xl border-2 transition flex items-start gap-3 ${
-                          formData.hasCustomQuiz
+                        className={`cursor-pointer p-4 rounded-xl border-2 transition flex items-start gap-3 ${formData.hasCustomQuiz
                             ? 'border-emerald-600 bg-white shadow-sm'
                             : 'border-slate-200 bg-white/60 hover:border-slate-300'
-                        }`}
+                          }`}
                       >
-                        <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center mt-0.5 ${
-                          formData.hasCustomQuiz ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300'
-                        }`}>
+                        <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center mt-0.5 ${formData.hasCustomQuiz ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300'
+                          }`}>
                           {formData.hasCustomQuiz && <div className="w-2 h-2 rounded-full bg-white" />}
                         </div>
                         <div>
@@ -1572,17 +1802,33 @@ export default function AdminDevices() {
                                             </div>
                                           </div>
 
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              handleCustomQuizDeleteQuestion(sIdx, qIdx);
-                                            }}
-                                            className="p-1.5 text-slate-400 hover:text-red-600 rounded hover:bg-red-50 transition"
-                                            title="Delete Question"
-                                          >
-                                            <Trash2 className="w-4 h-4 text-red-500" />
-                                          </button>
+                                          <div className="flex items-center gap-1.5 shrink-0">
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleCustomQuizQuestionField(sIdx, qIdx, 'enabled', q.enabled === false);
+                                              }}
+                                              className={`px-2 py-1 rounded text-[11px] font-bold border transition cursor-pointer ${q.enabled !== false
+                                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                                  : 'bg-slate-100 text-slate-500 border-slate-300 hover:bg-slate-200'
+                                                }`}
+                                              title="Toggle whether this question is ON or OFF"
+                                            >
+                                              {q.enabled !== false ? 'ON' : 'OFF'}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleCustomQuizDeleteQuestion(sIdx, qIdx);
+                                              }}
+                                              className="p-1.5 text-slate-400 hover:text-red-600 rounded hover:bg-red-50 transition"
+                                              title="Delete Question"
+                                            >
+                                              <Trash2 className="w-4 h-4 text-red-500" />
+                                            </button>
+                                          </div>
                                         </div>
 
                                         {/* Options */}
@@ -1740,8 +1986,8 @@ export default function AdminDevices() {
                                     formData.category === 'smartwatch'
                                       ? 'e.g. 45mm GPS, 49mm Cellular'
                                       : formData.category === 'console' || formData.category === 'gaming'
-                                      ? 'e.g. Disc Edition 825GB, Digital Edition 1TB'
-                                      : 'e.g. Standard, USB-C MagSafe'
+                                        ? 'e.g. Disc Edition 825GB, Digital Edition 1TB'
+                                        : 'e.g. Standard, USB-C MagSafe'
                                   }
                                   value={v.storage}
                                   onChange={(e) => handleVariantChange(idx, 'storage', e.target.value)}
@@ -1823,99 +2069,7 @@ export default function AdminDevices() {
                 </div>
               )}
 
-              {/* TAB 3: MULTIPLIERS */}
-              {modalTab === 'multipliers' && (
-                <div className="space-y-6 max-h-[450px] overflow-y-auto pr-2">
-                  {['smartwatch', 'earbuds', 'console', 'gaming'].includes(formData.category) && (
-                    <div className="p-4 bg-[#0B252C]/40 border border-[#116466]/60 rounded-xl text-xs text-[#E8F6F7] flex items-start gap-2.5">
-                      <Info className="w-5 h-5 text-[#087F8C] shrink-0 mt-0.5" />
-                      <div>
-                        <strong className="block text-white font-bold mb-1">Standard Dynamic Valuation Active</strong>
-                        This category uses SecondSale's standardized percentage valuation model. All condition, screen, body, and functional deductions are computed dynamically starting from each variant's <strong>Base Price</strong> configured in the Variants tab.
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Condition Multipliers */}
-                  <div>
-                    <h4 className="admin-section-title">Condition Multipliers</h4>
-                    <div className="admin-multiplier-grid">
-                      {Object.keys(formData.conditionMultipliers || {}).map((cond) => (
-                        <div key={cond} className="admin-multiplier-item">
-                          <label>{cond}</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={formData.conditionMultipliers[cond]}
-                            onChange={(e) => handleNestedChange('conditionMultipliers', cond, e.target.value)}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Screen Damage Multipliers */}
-                  <div>
-                    <h4 className="admin-section-title">Screen Assessment Multipliers</h4>
-                    <div className="admin-multiplier-grid">
-                      {Object.keys(formData.screenMultipliers || {}).map((scr) => (
-                        <div key={scr} className="admin-multiplier-item">
-                          <label>{scr}</label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={formData.screenMultipliers[scr]}
-                            onChange={(e) => handleNestedChange('screenMultipliers', scr, e.target.value)}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Laptop-specific configurations */}
-                  {(formData.category === 'laptop' || formData.category === 'mac') && (
-                    <>
-                      {/* Age Multipliers */}
-                      <div>
-                        <h4 className="admin-section-title">Age Multipliers</h4>
-                        <div className="admin-multiplier-grid">
-                          {Object.keys(formData.ageMultipliers || {}).map((age) => (
-                            <div key={age} className="admin-multiplier-item">
-                              <label>{age}</label>
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={formData.ageMultipliers[age]}
-                                onChange={(e) => handleNestedChange('ageMultipliers', age, e.target.value)}
-                              />
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Screen Size Multipliers */}
-                      <div>
-                        <h4 className="admin-section-title">Screen Size Multipliers</h4>
-                        <div className="admin-multiplier-grid">
-                          {Object.keys(formData.screenSizeMultipliers || {}).map((size) => (
-                            <div key={size} className="admin-multiplier-item">
-                              <label>{size} Inches</label>
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={formData.screenSizeMultipliers[size]}
-                                onChange={(e) => handleNestedChange('screenSizeMultipliers', size, e.target.value)}
-                              />
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-
-              {/* TAB 4: DEDUCTIONS & BONUSES */}
+              {/* TAB 3: DEDUCTIONS & BONUSES */}
               {modalTab === 'deductions' && (
                 <div className="space-y-6 max-h-[450px] overflow-y-auto pr-2">
 
@@ -2067,14 +2221,28 @@ export default function AdminDevices() {
                         <p className="text-xs text-slate-500 mb-2">Step 1 & 4: Applied for calls, screen original, warranty, bill, eSIM, box, charger</p>
                         <div className="admin-multiplier-grid">
                           {[
-                            'dead', 'screenFaulty', 'copyScreen', 'outOfWarranty',
-                            'noBill', 'eSIM', 'noBox', 'noCharger'
-                          ].map((key) => (
+                            { key: 'dead', ph: '90' },
+                            { key: 'screenFaulty', ph: '65' },
+                            { key: 'copyScreen', ph: '50' },
+                            { key: 'age_below_3_months', ph: '0' },
+                            { key: 'age_3_to_6_months', ph: '4' },
+                            { key: 'age_6_to_11_months', ph: '8' },
+                            { key: 'outOfWarranty', ph: '20' },
+                            { key: 'noBillWarrantyLost', ph: '12' },
+                            { key: 'outOfWarrantyAndNoBill', ph: '22' },
+                            { key: 'noBill', ph: '21' },
+                            { key: 'eSIM', ph: '6' },
+                            { key: 'noBox', ph: '5' },
+                            { key: 'noCharger', ph: '3' },
+                          ].map(({ key, ph }) => (
                             <div key={key} className="admin-multiplier-item">
                               <label>{MOBILE_FUNCTIONAL_LABELS[key] || key}</label>
                               <input
                                 type="number"
+                                min="0"
+                                max="100"
                                 step="any"
+                                placeholder={ph}
                                 value={formData.functionalDeductions?.[key] ?? ''}
                                 onChange={(e) => handleNestedChange('functionalDeductions', key, e.target.value)}
                               />
@@ -2230,11 +2398,10 @@ export default function AdminDevices() {
                     <div
                       key={st.category}
                       onClick={() => setCalibCategory(st.category)}
-                      className={`p-2.5 rounded-xl border text-center cursor-pointer transition ${
-                        calibCategory === st.category
+                      className={`p-2.5 rounded-xl border text-center cursor-pointer transition ${calibCategory === st.category
                           ? 'border-[#087F8C] bg-[#E8F6F7] shadow-sm'
                           : 'border-slate-200 bg-slate-50 hover:border-slate-300'
-                      }`}
+                        }`}
                     >
                       <div className="text-[11px] font-bold uppercase text-slate-600 truncate">{st.category}</div>
                       <div className="text-base font-extrabold text-slate-900 mt-0.5">{st.totalDevices}</div>

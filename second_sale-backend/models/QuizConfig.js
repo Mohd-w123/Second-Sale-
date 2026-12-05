@@ -24,6 +24,7 @@ const questionSchema = new mongoose.Schema({
     default: 'yes_no',
   },
   required: { type: Boolean, default: true },
+  enabled: { type: Boolean, default: true },
   options: [optionSchema],
 }, { _id: false });
 

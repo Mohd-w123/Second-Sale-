@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import Modal from './ui/Modal';
 import { 
-  CASHIFY_PROCESSORS,
   CASHIFY_RAM,
   CASHIFY_HARD_DISK,
   MAC_PROCESSORS,
@@ -172,7 +171,7 @@ function OverlayList({ type, device, selectedProcessor, onSelect }) {
         options = tailored && tailored.length > 0 ? tailored : INTEL_MAC_PROCESSORS;
       }
     } else {
-      options = CASHIFY_PROCESSORS;
+      options = WINDOWS_PROCESSORS;
     }
   } else if (type === 'ram') {
     options = isApple ? getValidMacRam(selectedProcessor, device) : CASHIFY_RAM;

@@ -11,7 +11,7 @@ import LaptopSpecModal from '../components/LaptopSpecModal';
 import EvaluationOtpModal from '../components/quiz/EvaluationOtpModal';
 import { Lock } from 'lucide-react';
 import {
-  CASHIFY_PROCESSORS,
+  WINDOWS_PROCESSORS,
   CASHIFY_RAM,
   CASHIFY_HARD_DISK,
   MAC_PROCESSORS,
@@ -219,7 +219,7 @@ export default function LaptopConditionQuizPage() {
         return tailored && tailored.length > 0 ? tailored : INTEL_MAC_PROCESSORS;
       }
     }
-    return CASHIFY_PROCESSORS;
+    return WINDOWS_PROCESSORS;
   }, [isApple, device]);
 
   const ramOptions = useMemo(() => {
