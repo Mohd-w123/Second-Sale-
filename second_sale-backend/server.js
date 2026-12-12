@@ -34,9 +34,12 @@ const allowedOrigins = [
   "http://localhost:5173",
   "http://localhost:5174",
   "http://localhost:3000",
-  process.env.CLIENT_URL,
+  ...(process.env.CLIENT_URL ? process.env.CLIENT_URL.split(',').map((u) => u.trim()) : []),
   "https://second-sale.vercel.app",
   "https://secondsale.in",
+  "https://www.secondsale.in",
+  "http://secondsale.in",
+  "http://www.secondsale.in",
 ].filter(Boolean);
 
 app.use(cors({
@@ -44,6 +47,7 @@ app.use(cors({
     if (
       !origin ||
       allowedOrigins.includes(origin) ||
+      /^https?:\/\/([a-z0-9-]+\.)?secondsale\.in(:\d+)?$/i.test(origin) ||
       /\.vercel\.app$/.test(origin) ||
       /^http:\/\/localhost:\d+$/.test(origin) ||
       /^http:\/\/127\.0\.0\.1:\d+$/.test(origin)
