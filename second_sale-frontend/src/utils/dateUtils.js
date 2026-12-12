@@ -1,14 +1,11 @@
 export function getNextDays(count = 7) {
   const days = [];
-  const now = new Date();
-  let start = new Date(now);
-  // If after 6pm, skip today
-  if (now.getHours() >= 18) start.setDate(start.getDate() + 1);
-  else start.setDate(start.getDate() + 1); // always start from tomorrow
-  for (let i = 0; days.length < count; i++) {
+  const start = new Date();
+  start.setDate(start.getDate() + 1); // Next-day pickup from order date, 7 days a week (Sundays included)
+  for (let i = 0; i < count; i++) {
     const d = new Date(start);
     d.setDate(start.getDate() + i);
-    if (d.getDay() !== 0) days.push(d); // skip Sunday
+    days.push(d);
   }
   return days;
 }
